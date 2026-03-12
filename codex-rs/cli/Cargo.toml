@@ -15,6 +15,13 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["interactive-tui", "windows-sandbox"]
+interactive-tui = ["dep:codex-tui"]
+windows-sandbox = ["dep:codex_windows_sandbox"]
+# Opt-in profile for legacy Windows builds. Use with `--no-default-features`.
+windows8-compat = []
+
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
@@ -37,7 +44,7 @@ codex-responses-api-proxy = { workspace = true }
 codex-rmcp-client = { workspace = true }
 codex-state = { workspace = true }
 codex-stdio-to-uds = { workspace = true }
-codex-tui = { workspace = true }
+codex-tui = { workspace = true, optional = true }
 libc = { workspace = true }
 owo-colors = { workspace = true }
 regex-lite = { workspace = true }
@@ -57,7 +64,7 @@ tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }
+codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs", optional = true }
 
 [dev-dependencies]
 assert_cmd = { workspace = true }

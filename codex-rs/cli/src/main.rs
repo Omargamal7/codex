@@ -1,3 +1,7 @@
+use crate::tui_compat::AppExitInfo;
+use crate::tui_compat::ExitReason;
+use crate::tui_compat::TuiCli;
+use crate::tui_compat::UpdateAction;
 use clap::Args;
 use clap::CommandFactory;
 use clap::Parser;
@@ -24,10 +28,6 @@ use codex_execpolicy::ExecPolicyCheckCommand;
 use codex_responses_api_proxy::Args as ResponsesApiProxyArgs;
 use codex_state::StateRuntime;
 use codex_state::state_db_path;
-use codex_tui::AppExitInfo;
-use codex_tui::Cli as TuiCli;
-use codex_tui::ExitReason;
-use codex_tui::update_action::UpdateAction;
 use codex_utils_cli::CliConfigOverrides;
 use owo_colors::OwoColorize;
 use std::io::IsTerminal;
@@ -43,6 +43,142 @@ mod mcp_cmd;
 mod wsl_paths;
 
 use crate::mcp_cmd::McpCli;
+
+#[cfg(feature = "interactive-tui")]
+mod tui_compat {
+    pub use codex_tui::AppExitInfo;
+    pub use codex_tui::Cli as TuiCli;
+    pub use codex_tui::ExitReason;
+    pub use codex_tui::update_action::UpdateAction;
+
+    pub async fn run_main(
+        interactive: TuiCli,
+        arg0_paths: codex_arg0::Arg0DispatchPaths,
+    ) -> std::io::Result<AppExitInfo> {
+        codex_tui::run_main(interactive, arg0_paths).await
+    }
+}
+
+#[cfg(not(feature = "interactive-tui"))]
+mod tui_compat {
+    use clap::Parser;
+    use codex_protocol::ThreadId;
+    use codex_protocol::protocol::TokenUsage;
+    use codex_utils_cli::CliConfigOverrides;
+    use std::path::PathBuf;
+
+    #[derive(Debug, Clone, Parser, Default)]
+    pub struct TuiCli {
+        #[arg(value_name = "PROMPT")]
+        pub prompt: Option<String>,
+
+        #[arg(long = "model", short = 'm')]
+        pub model: Option<String>,
+
+        #[arg(long = "oss", default_value_t = false)]
+        pub oss: bool,
+
+        #[arg(long = "profile")]
+        pub config_profile: Option<String>,
+
+        #[arg(long = "sandbox")]
+        pub sandbox_mode: Option<String>,
+
+        #[arg(long = "approval")]
+        pub approval_policy: Option<String>,
+
+        #[arg(long = "full-auto", default_value_t = false)]
+        pub full_auto: bool,
+
+        #[arg(
+            long = "dangerously-bypass-approvals-and-sandbox",
+            default_value_t = false
+        )]
+        pub dangerously_bypass_approvals_and_sandbox: bool,
+
+        #[arg(long = "cwd")]
+        pub cwd: Option<PathBuf>,
+
+        #[arg(long = "search", default_value_t = false)]
+        pub web_search: bool,
+
+        #[arg(long = "image")]
+        pub images: Vec<PathBuf>,
+
+        #[arg(long = "add-dir")]
+        pub add_dir: Vec<PathBuf>,
+
+        #[arg(skip)]
+        pub resume_picker: bool,
+        #[arg(skip)]
+        pub resume_last: bool,
+        #[arg(skip)]
+        pub resume_session_id: Option<String>,
+        #[arg(skip)]
+        pub resume_show_all: bool,
+
+        #[arg(skip)]
+        pub fork_picker: bool,
+        #[arg(skip)]
+        pub fork_last: bool,
+        #[arg(skip)]
+        pub fork_session_id: Option<String>,
+        #[arg(skip)]
+        pub fork_show_all: bool,
+
+        #[clap(flatten)]
+        pub config_overrides: CliConfigOverrides,
+    }
+
+    #[derive(Debug, Clone)]
+    pub enum ExitReason {
+        Fatal(String),
+        UserRequested,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct AppExitInfo {
+        pub token_usage: TokenUsage,
+        pub thread_id: Option<ThreadId>,
+        pub thread_name: Option<String>,
+        pub update_action: Option<UpdateAction>,
+        pub exit_reason: ExitReason,
+    }
+
+    impl AppExitInfo {
+        pub fn fatal(message: &str) -> Self {
+            Self {
+                token_usage: TokenUsage::default(),
+                thread_id: None,
+                thread_name: None,
+                update_action: None,
+                exit_reason: ExitReason::Fatal(message.to_string()),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct UpdateAction;
+
+    impl UpdateAction {
+        pub fn command_str(&self) -> String {
+            String::new()
+        }
+
+        pub fn command_args(&self) -> (&str, Vec<String>) {
+            ("", Vec::new())
+        }
+    }
+
+    pub async fn run_main(
+        _interactive: TuiCli,
+        _arg0_paths: codex_arg0::Arg0DispatchPaths,
+    ) -> std::io::Result<AppExitInfo> {
+        Ok(AppExitInfo::fatal(
+            "interactive TUI is disabled in this build; run a non-interactive subcommand such as `codex exec`.",
+        ))
+    }
+}
 
 use codex_core::config::Config;
 use codex_core::config::ConfigOverrides;
@@ -976,7 +1112,7 @@ async fn run_interactive_tui(
         }
     }
 
-    codex_tui::run_main(interactive, arg0_paths).await
+    tui_compat::run_main(interactive, arg0_paths).await
 }
 
 fn confirm(prompt: &str) -> std::io::Result<bool> {
