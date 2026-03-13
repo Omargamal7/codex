@@ -64,70 +64,14 @@ mod tui_compat {
     use clap::Parser;
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::TokenUsage;
-    use codex_utils_cli::CliConfigOverrides;
-    use std::path::PathBuf;
 
     #[derive(Debug, Clone, Parser, Default)]
     pub struct TuiCli {
-        #[arg(value_name = "PROMPT")]
-        pub prompt: Option<String>,
-
-        #[arg(long = "model", short = 'm')]
-        pub model: Option<String>,
-
-        #[arg(long = "oss", default_value_t = false)]
-        pub oss: bool,
-
         #[arg(long = "profile")]
         pub config_profile: Option<String>,
 
-        #[arg(long = "sandbox")]
-        pub sandbox_mode: Option<String>,
-
-        #[arg(long = "approval")]
-        pub approval_policy: Option<String>,
-
-        #[arg(long = "full-auto", default_value_t = false)]
-        pub full_auto: bool,
-
-        #[arg(
-            long = "dangerously-bypass-approvals-and-sandbox",
-            default_value_t = false
-        )]
-        pub dangerously_bypass_approvals_and_sandbox: bool,
-
-        #[arg(long = "cwd")]
-        pub cwd: Option<PathBuf>,
-
         #[arg(long = "search", default_value_t = false)]
         pub web_search: bool,
-
-        #[arg(long = "image")]
-        pub images: Vec<PathBuf>,
-
-        #[arg(long = "add-dir")]
-        pub add_dir: Vec<PathBuf>,
-
-        #[arg(skip)]
-        pub resume_picker: bool,
-        #[arg(skip)]
-        pub resume_last: bool,
-        #[arg(skip)]
-        pub resume_session_id: Option<String>,
-        #[arg(skip)]
-        pub resume_show_all: bool,
-
-        #[arg(skip)]
-        pub fork_picker: bool,
-        #[arg(skip)]
-        pub fork_last: bool,
-        #[arg(skip)]
-        pub fork_session_id: Option<String>,
-        #[arg(skip)]
-        pub fork_show_all: bool,
-
-        #[clap(flatten)]
-        pub config_overrides: CliConfigOverrides,
     }
 
     #[derive(Debug, Clone)]
@@ -263,9 +207,11 @@ enum Subcommand {
     Apply(ApplyCommand),
 
     /// Resume a previous interactive session (picker by default; use --last to continue the most recent).
+    #[cfg(feature = "interactive-tui")]
     Resume(ResumeCommand),
 
     /// Fork a previous interactive session (picker by default; use --last to fork the most recent).
+    #[cfg(feature = "interactive-tui")]
     Fork(ForkCommand),
 
     /// [EXPERIMENTAL] Browse tasks from Codex Cloud and apply changes locally.
@@ -325,6 +271,7 @@ struct DebugAppServerSendMessageV2Command {
     user_message: String,
 }
 
+#[cfg(feature = "interactive-tui")]
 #[derive(Debug, Parser)]
 struct ResumeCommand {
     /// Conversation/session id (UUID) or thread name. UUIDs take precedence if it parses.
@@ -344,6 +291,7 @@ struct ResumeCommand {
     config_overrides: TuiCli,
 }
 
+#[cfg(feature = "interactive-tui")]
 #[derive(Debug, Parser)]
 struct ForkCommand {
     /// Conversation/session id (UUID). When provided, forks this session.
@@ -707,12 +655,23 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
 
     match subcommand {
         None => {
-            prepend_config_flags(
-                &mut interactive.config_overrides,
-                root_config_overrides.clone(),
-            );
-            let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
-            handle_app_exit(exit_info)?;
+            #[cfg(feature = "interactive-tui")]
+            {
+                prepend_config_flags(
+                    &mut interactive.config_overrides,
+                    root_config_overrides.clone(),
+                );
+                let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
+                handle_app_exit(exit_info)?;
+            }
+
+            #[cfg(not(feature = "interactive-tui"))]
+            {
+                let _ = interactive;
+                anyhow::bail!(
+                    "interactive mode is disabled in this build; run a subcommand such as `codex exec`"
+                );
+            }
         }
         Some(Subcommand::Exec(mut exec_cli)) => {
             prepend_config_flags(
@@ -772,6 +731,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
         Some(Subcommand::App(app_cli)) => {
             app_cmd::run_app(app_cli).await?;
         }
+        #[cfg(feature = "interactive-tui")]
         Some(Subcommand::Resume(ResumeCommand {
             session_id,
             last,
@@ -789,6 +749,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
             let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
             handle_app_exit(exit_info)?;
         }
+        #[cfg(feature = "interactive-tui")]
         Some(Subcommand::Fork(ForkCommand {
             session_id,
             last,
@@ -1085,6 +1046,7 @@ fn prepend_config_flags(
         .splice(0..0, cli_config_overrides.raw_overrides);
 }
 
+#[cfg(feature = "interactive-tui")]
 async fn run_interactive_tui(
     mut interactive: TuiCli,
     arg0_paths: Arg0DispatchPaths,
@@ -1125,6 +1087,7 @@ fn confirm(prompt: &str) -> std::io::Result<bool> {
 }
 
 /// Build the final `TuiCli` for a `codex resume` invocation.
+#[cfg(feature = "interactive-tui")]
 fn finalize_resume_interactive(
     mut interactive: TuiCli,
     root_config_overrides: CliConfigOverrides,
@@ -1151,6 +1114,7 @@ fn finalize_resume_interactive(
 }
 
 /// Build the final `TuiCli` for a `codex fork` invocation.
+#[cfg(feature = "interactive-tui")]
 fn finalize_fork_interactive(
     mut interactive: TuiCli,
     root_config_overrides: CliConfigOverrides,
@@ -1179,6 +1143,7 @@ fn finalize_fork_interactive(
 /// Merge flags provided to `codex resume`/`codex fork` so they take precedence over any
 /// root-level flags. Only overrides fields explicitly set on the subcommand-scoped
 /// CLI. Also appends `-c key=value` overrides with highest precedence.
+#[cfg(feature = "interactive-tui")]
 fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli) {
     if let Some(model) = subcommand_cli.model {
         interactive.model = Some(model);
