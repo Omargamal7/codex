@@ -2,6 +2,17 @@ use crate::tui_compat::AppExitInfo;
 use crate::tui_compat::ExitReason;
 use crate::tui_compat::TuiCli;
 use crate::tui_compat::UpdateAction;
+
+#[cfg(all(feature = "windows8-compat", feature = "interactive-tui"))]
+compile_error!(
+    "`windows8-compat` is a reduced profile: disable default features (use `--no-default-features`)."
+);
+
+#[cfg(all(feature = "windows8-compat", feature = "windows-sandbox"))]
+compile_error!(
+    "`windows8-compat` excludes Windows sandbox support: disable default features (use `--no-default-features`)."
+);
+
 use clap::Args;
 use clap::CommandFactory;
 use clap::Parser;
@@ -328,6 +339,7 @@ enum SandboxCommand {
     Linux(LandlockCommand),
 
     /// Run a command under Windows restricted token (Windows only).
+    #[cfg(feature = "windows-sandbox")]
     Windows(WindowsCommand),
 }
 
@@ -839,6 +851,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 )
                 .await?;
             }
+            #[cfg(feature = "windows-sandbox")]
             SandboxCommand::Windows(mut windows_cli) => {
                 prepend_config_flags(
                     &mut windows_cli.config_overrides,
