@@ -1,3 +1,18 @@
+use crate::tui_compat::AppExitInfo;
+use crate::tui_compat::ExitReason;
+use crate::tui_compat::TuiCli;
+use crate::tui_compat::UpdateAction;
+
+#[cfg(all(feature = "windows8-compat", feature = "interactive-tui"))]
+compile_error!(
+    "`windows8-compat` is a reduced profile: disable default features (use `--no-default-features`)."
+);
+
+#[cfg(all(feature = "windows8-compat", feature = "windows-sandbox"))]
+compile_error!(
+    "`windows8-compat` excludes Windows sandbox support: disable default features (use `--no-default-features`)."
+);
+
 use clap::Args;
 use clap::CommandFactory;
 use clap::Parser;
@@ -24,10 +39,6 @@ use codex_execpolicy::ExecPolicyCheckCommand;
 use codex_responses_api_proxy::Args as ResponsesApiProxyArgs;
 use codex_state::StateRuntime;
 use codex_state::state_db_path;
-use codex_tui::AppExitInfo;
-use codex_tui::Cli as TuiCli;
-use codex_tui::ExitReason;
-use codex_tui::update_action::UpdateAction;
 use codex_utils_cli::CliConfigOverrides;
 use owo_colors::OwoColorize;
 use std::io::IsTerminal;
@@ -43,6 +54,86 @@ mod mcp_cmd;
 mod wsl_paths;
 
 use crate::mcp_cmd::McpCli;
+
+#[cfg(feature = "interactive-tui")]
+mod tui_compat {
+    pub use codex_tui::AppExitInfo;
+    pub use codex_tui::Cli as TuiCli;
+    pub use codex_tui::ExitReason;
+    pub use codex_tui::update_action::UpdateAction;
+
+    pub async fn run_main(
+        interactive: TuiCli,
+        arg0_paths: codex_arg0::Arg0DispatchPaths,
+    ) -> std::io::Result<AppExitInfo> {
+        codex_tui::run_main(interactive, arg0_paths).await
+    }
+}
+
+#[cfg(not(feature = "interactive-tui"))]
+mod tui_compat {
+    use clap::Parser;
+    use codex_protocol::ThreadId;
+    use codex_protocol::protocol::TokenUsage;
+
+    #[derive(Debug, Clone, Parser, Default)]
+    pub struct TuiCli {
+        #[arg(long = "profile")]
+        pub config_profile: Option<String>,
+
+        #[arg(long = "search", default_value_t = false)]
+        pub web_search: bool,
+    }
+
+    #[derive(Debug, Clone)]
+    pub enum ExitReason {
+        Fatal(String),
+        UserRequested,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct AppExitInfo {
+        pub token_usage: TokenUsage,
+        pub thread_id: Option<ThreadId>,
+        pub thread_name: Option<String>,
+        pub update_action: Option<UpdateAction>,
+        pub exit_reason: ExitReason,
+    }
+
+    impl AppExitInfo {
+        pub fn fatal(message: &str) -> Self {
+            Self {
+                token_usage: TokenUsage::default(),
+                thread_id: None,
+                thread_name: None,
+                update_action: None,
+                exit_reason: ExitReason::Fatal(message.to_string()),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct UpdateAction;
+
+    impl UpdateAction {
+        pub fn command_str(&self) -> String {
+            String::new()
+        }
+
+        pub fn command_args(&self) -> (&str, Vec<String>) {
+            ("", Vec::new())
+        }
+    }
+
+    pub async fn run_main(
+        _interactive: TuiCli,
+        _arg0_paths: codex_arg0::Arg0DispatchPaths,
+    ) -> std::io::Result<AppExitInfo> {
+        Ok(AppExitInfo::fatal(
+            "interactive TUI is disabled in this build; run a non-interactive subcommand such as `codex exec`.",
+        ))
+    }
+}
 
 use codex_core::config::Config;
 use codex_core::config::ConfigOverrides;
@@ -127,9 +218,11 @@ enum Subcommand {
     Apply(ApplyCommand),
 
     /// Resume a previous interactive session (picker by default; use --last to continue the most recent).
+    #[cfg(feature = "interactive-tui")]
     Resume(ResumeCommand),
 
     /// Fork a previous interactive session (picker by default; use --last to fork the most recent).
+    #[cfg(feature = "interactive-tui")]
     Fork(ForkCommand),
 
     /// [EXPERIMENTAL] Browse tasks from Codex Cloud and apply changes locally.
@@ -189,6 +282,7 @@ struct DebugAppServerSendMessageV2Command {
     user_message: String,
 }
 
+#[cfg(feature = "interactive-tui")]
 #[derive(Debug, Parser)]
 struct ResumeCommand {
     /// Conversation/session id (UUID) or thread name. UUIDs take precedence if it parses.
@@ -208,6 +302,7 @@ struct ResumeCommand {
     config_overrides: TuiCli,
 }
 
+#[cfg(feature = "interactive-tui")]
 #[derive(Debug, Parser)]
 struct ForkCommand {
     /// Conversation/session id (UUID). When provided, forks this session.
@@ -244,6 +339,7 @@ enum SandboxCommand {
     Linux(LandlockCommand),
 
     /// Run a command under Windows restricted token (Windows only).
+    #[cfg(feature = "windows-sandbox")]
     Windows(WindowsCommand),
 }
 
@@ -571,12 +667,23 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
 
     match subcommand {
         None => {
-            prepend_config_flags(
-                &mut interactive.config_overrides,
-                root_config_overrides.clone(),
-            );
-            let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
-            handle_app_exit(exit_info)?;
+            #[cfg(feature = "interactive-tui")]
+            {
+                prepend_config_flags(
+                    &mut interactive.config_overrides,
+                    root_config_overrides.clone(),
+                );
+                let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
+                handle_app_exit(exit_info)?;
+            }
+
+            #[cfg(not(feature = "interactive-tui"))]
+            {
+                let _ = interactive;
+                anyhow::bail!(
+                    "interactive mode is disabled in this build; run a subcommand such as `codex exec`"
+                );
+            }
         }
         Some(Subcommand::Exec(mut exec_cli)) => {
             prepend_config_flags(
@@ -636,6 +743,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
         Some(Subcommand::App(app_cli)) => {
             app_cmd::run_app(app_cli).await?;
         }
+        #[cfg(feature = "interactive-tui")]
         Some(Subcommand::Resume(ResumeCommand {
             session_id,
             last,
@@ -653,6 +761,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
             let exit_info = run_interactive_tui(interactive, arg0_paths.clone()).await?;
             handle_app_exit(exit_info)?;
         }
+        #[cfg(feature = "interactive-tui")]
         Some(Subcommand::Fork(ForkCommand {
             session_id,
             last,
@@ -742,6 +851,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 )
                 .await?;
             }
+            #[cfg(feature = "windows-sandbox")]
             SandboxCommand::Windows(mut windows_cli) => {
                 prepend_config_flags(
                     &mut windows_cli.config_overrides,
@@ -949,6 +1059,7 @@ fn prepend_config_flags(
         .splice(0..0, cli_config_overrides.raw_overrides);
 }
 
+#[cfg(feature = "interactive-tui")]
 async fn run_interactive_tui(
     mut interactive: TuiCli,
     arg0_paths: Arg0DispatchPaths,
@@ -976,7 +1087,7 @@ async fn run_interactive_tui(
         }
     }
 
-    codex_tui::run_main(interactive, arg0_paths).await
+    tui_compat::run_main(interactive, arg0_paths).await
 }
 
 fn confirm(prompt: &str) -> std::io::Result<bool> {
@@ -989,6 +1100,7 @@ fn confirm(prompt: &str) -> std::io::Result<bool> {
 }
 
 /// Build the final `TuiCli` for a `codex resume` invocation.
+#[cfg(feature = "interactive-tui")]
 fn finalize_resume_interactive(
     mut interactive: TuiCli,
     root_config_overrides: CliConfigOverrides,
@@ -1015,6 +1127,7 @@ fn finalize_resume_interactive(
 }
 
 /// Build the final `TuiCli` for a `codex fork` invocation.
+#[cfg(feature = "interactive-tui")]
 fn finalize_fork_interactive(
     mut interactive: TuiCli,
     root_config_overrides: CliConfigOverrides,
@@ -1043,6 +1156,7 @@ fn finalize_fork_interactive(
 /// Merge flags provided to `codex resume`/`codex fork` so they take precedence over any
 /// root-level flags. Only overrides fields explicitly set on the subcommand-scoped
 /// CLI. Also appends `-c key=value` overrides with highest precedence.
+#[cfg(feature = "interactive-tui")]
 fn merge_interactive_cli_flags(interactive: &mut TuiCli, subcommand_cli: TuiCli) {
     if let Some(model) = subcommand_cli.model {
         interactive.model = Some(model);

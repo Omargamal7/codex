@@ -78,20 +78,31 @@ pub async fn run_command_under_windows(
     command: WindowsCommand,
     codex_linux_sandbox_exe: Option<PathBuf>,
 ) -> anyhow::Result<()> {
-    let WindowsCommand {
-        full_auto,
-        config_overrides,
-        command,
-    } = command;
-    run_command_under_sandbox(
-        full_auto,
-        command,
-        config_overrides,
-        codex_linux_sandbox_exe,
-        SandboxType::Windows,
-        false,
-    )
-    .await
+    #[cfg(all(target_os = "windows", feature = "windows-sandbox"))]
+    {
+        let WindowsCommand {
+            full_auto,
+            config_overrides,
+            command,
+        } = command;
+        return run_command_under_sandbox(
+            full_auto,
+            command,
+            config_overrides,
+            codex_linux_sandbox_exe,
+            SandboxType::Windows,
+            false,
+        )
+        .await;
+    }
+
+    #[cfg(not(all(target_os = "windows", feature = "windows-sandbox")))]
+    {
+        let _ = (command, codex_linux_sandbox_exe);
+        anyhow::bail!(
+            "Windows sandbox support is disabled in this build (enable the `windows-sandbox` feature)"
+        );
+    }
 }
 
 enum SandboxType {
@@ -135,7 +146,7 @@ async fn run_command_under_sandbox(
 
     // Special-case Windows sandbox: execute and exit the process to emulate inherited stdio.
     if let SandboxType::Windows = sandbox_type {
-        #[cfg(target_os = "windows")]
+        #[cfg(all(target_os = "windows", feature = "windows-sandbox"))]
         {
             use codex_core::windows_sandbox::WindowsSandboxLevelExt;
             use codex_protocol::config_types::WindowsSandboxLevel;
@@ -203,7 +214,7 @@ async fn run_command_under_sandbox(
 
             std::process::exit(capture.exit_code);
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(all(target_os = "windows", feature = "windows-sandbox")))]
         {
             anyhow::bail!("Windows sandbox is only available on Windows");
         }
